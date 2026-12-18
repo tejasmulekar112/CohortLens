@@ -1,0 +1,6 @@
+{
+  "name": "CohortLens",
+  "description": "Interactive student performance analytics platform combining Power BI-style dashboards, SQL query exploration, Python EDA insights, and at-risk student monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
