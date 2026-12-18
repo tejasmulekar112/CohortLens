@@ -1,15 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  Loader2,
+  Search,
+} from 'lucide-react';
 import {
   InterventionRecord,
   RiskLevel,
   StudentRecord,
   YEAR_OPTIONS,
 } from '../types/student';
+import { ACTION_LABELS, StudentDecisionResult } from '../types/decisions';
 
 interface AtRiskViewProps {
   students: StudentRecord[];
   interventions: Record<string, InterventionRecord>;
+  decisions: Record<string, StudentDecisionResult>;
+  onMergeDecisions: (results: StudentDecisionResult[]) => void;
   onSelectStudent: (student: StudentRecord) => void;
 }
 
@@ -19,6 +31,8 @@ type SortKey =
   | 'attendance_pct'
   | 'study_hours_weekly'
   | 'failed_subjects'
+  | 'urgency'
+  | 'outreach'
   | 'name';
 
 const PAGE_SIZE = 15;
@@ -26,6 +40,8 @@ const PAGE_SIZE = 15;
 export const AtRiskView: React.FC<AtRiskViewProps> = ({
   students,
   interventions,
+  decisions,
+  onMergeDecisions,
   onSelectStudent,
 }) => {
   const [riskFilter, setRiskFilter] = useState<'All' | RiskLevel>('At Risk');
@@ -35,6 +51,8 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
   const [sortKey, setSortKey] = useState<SortKey>('risk_score');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const atRisk = students.filter((s) => s.risk_level === 'At Risk').length;
@@ -66,6 +84,14 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
       let cmp = 0;
       if (sortKey === 'name') {
         cmp = a.name.localeCompare(b.name);
+      } else if (sortKey === 'urgency') {
+        const av = decisions[a.student_id]?.intervention_urgency.score ?? -1;
+        const bv = decisions[b.student_id]?.intervention_urgency.score ?? -1;
+        cmp = av - bv;
+      } else if (sortKey === 'outreach') {
+        const av = decisions[a.student_id]?.needs_immediate_outreach.probability ?? -1;
+        const bv = decisions[b.student_id]?.needs_immediate_outreach.probability ?? -1;
+        cmp = av - bv;
       } else {
         cmp = a[sortKey] - b[sortKey];
       }
@@ -73,7 +99,7 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
     });
 
     return list;
-  }, [students, riskFilter, yearFilter, semTypeFilter, search, sortKey, sortDir]);
+  }, [students, riskFilter, yearFilter, semTypeFilter, search, sortKey, sortDir, decisions]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -102,6 +128,45 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
     if (level === 'At Risk') return 'text-[#B91C1C] font-semibold';
     if (level === 'Watchlist') return 'text-[#B45309] font-medium';
     return 'text-[#0F766E] font-medium';
+  };
+
+  const handleBatchTriage = async () => {
+    const batch = pageRows.slice(0, 12);
+    if (batch.length === 0) return;
+    setBatchLoading(true);
+    setBatchError(null);
+    try {
+      const response = await fetch('/api/decisions/batch-triage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          students: batch.map((s) => ({
+            ...s,
+            advisor_notes: interventions[s.student_id]?.notes || '',
+          })),
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as
+        | { results?: StudentDecisionResult[]; error?: string }
+        | null;
+      if (!response.ok) {
+        setBatchError(
+          payload?.error || `Batch evaluation failed with status ${response.status}.`
+        );
+        return;
+      }
+      if (!payload || !Array.isArray(payload.results)) {
+        setBatchError('Received an unexpected batch response from the server.');
+        return;
+      }
+      onMergeDecisions(payload.results);
+    } catch (err) {
+      setBatchError(
+        err instanceof Error ? err.message : 'Unable to reach the batch triage endpoint.'
+      );
+    } finally {
+      setBatchLoading(false);
+    }
   };
 
   return (
@@ -200,7 +265,7 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
             ))}
           </select>
 
-          <div className="relative ml-auto min-w-[220px] flex-1 sm:flex-initial">
+          <div className="relative ml-auto min-w-[200px] flex-1 sm:flex-initial">
             <Search className="w-3.5 h-3.5 text-[#98A2B3] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -213,7 +278,36 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#F9FAFB] border border-[#D0D5DD] rounded-md text-[#111827] placeholder:text-[#98A2B3] focus:bg-white focus:border-[#0F766E] transition-colors"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={handleBatchTriage}
+            disabled={batchLoading || pageRows.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F766E] bg-[#F0FDFA] border border-[#99F6E4] hover:bg-[#CCFBF1] disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {batchLoading ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Scoring batch...
+              </>
+            ) : (
+              <>
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                Score Visible Batch ({Math.min(pageRows.length, 12)})
+              </>
+            )}
+          </button>
         </div>
+
+        {batchError && (
+          <div
+            role="alert"
+            className="mx-4 my-3 flex items-start gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{batchError}</span>
+          </div>
+        )}
 
         {/* High-density Table */}
         <div className="overflow-x-auto">
@@ -276,6 +370,25 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
                     Risk Index {renderSortIcon('risk_score')}
                   </button>
                 </th>
+                <th className="py-2.5 px-3 whitespace-nowrap text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('urgency')}
+                    className="hover:text-[#111827] cursor-pointer"
+                  >
+                    Urgency {renderSortIcon('urgency')}
+                  </button>
+                </th>
+                <th className="py-2.5 px-3 whitespace-nowrap text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('outreach')}
+                    className="hover:text-[#111827] cursor-pointer"
+                  >
+                    Outreach % {renderSortIcon('outreach')}
+                  </button>
+                </th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Routed Action</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Intervention</th>
               </tr>
@@ -283,13 +396,14 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
             <tbody className="divide-y divide-[#EAECF0] text-xs">
               {pageRows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-[#667085]">
+                  <td colSpan={13} className="py-10 text-center text-[#667085]">
                     No students match the selected filter or search query.
                   </td>
                 </tr>
               ) : (
                 pageRows.map((s) => {
                   const inv = interventions[s.student_id];
+                  const dec = decisions[s.student_id];
                   return (
                     <tr
                       key={s.student_id}
@@ -319,6 +433,46 @@ export const AtRiskView: React.FC<AtRiskViewProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#111827]">
                         {s.risk_score}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {dec ? (
+                          <span
+                            className={
+                              dec.intervention_urgency.score >= 3
+                                ? 'text-[#B91C1C] font-semibold'
+                                : dec.intervention_urgency.score >= 1.8
+                                  ? 'text-[#B45309] font-medium'
+                                  : 'text-[#0F766E] font-medium'
+                            }
+                          >
+                            {dec.intervention_urgency.score.toFixed(2)} / 4
+                          </span>
+                        ) : (
+                          <span className="text-[#98A2B3]">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {dec ? (
+                          <span
+                            className={
+                              dec.needs_immediate_outreach.probability >= 0.5
+                                ? 'text-[#B91C1C] font-medium'
+                                : 'text-[#344054]'
+                            }
+                          >
+                            {Math.round(dec.needs_immediate_outreach.probability * 100)}%
+                          </span>
+                        ) : (
+                          <span className="text-[#98A2B3]">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-[#344054]">
+                        {dec ? (
+                          ACTION_LABELS[dec.recommended_action.choice] ||
+                          dec.recommended_action.choice
+                        ) : (
+                          <span className="text-[#98A2B3]">—</span>
+                        )}
                       </td>
                       <td className={`py-2.5 px-3 whitespace-nowrap ${riskTextColor(s.risk_level)}`}>
                         {s.risk_level}

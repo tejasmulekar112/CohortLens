@@ -34,6 +34,7 @@ import {
 } from '../utils/analytics';
 import { AttendanceHeatmap } from './AttendanceHeatmap';
 import { CgpaProgressionChart } from './CgpaProgressionChart';
+import { CoreSubjectMarksChart } from './CoreSubjectMarksChart';
 
 interface OverviewDashboardProps {
   allStudents: StudentRecord[];
@@ -408,9 +409,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </button>
           </div>
 
-          {/* Primary Chart Row: Scatter Regression + Subject Scores */}
+          {/* Primary Chart Row: Scatter Regression + Core Subject Marks Bar Chart */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-            <div className="lg:col-span-7 bg-white border border-[#E4E7EC] rounded-lg p-5 flex flex-col">
+            <div className="lg:col-span-6 bg-white border border-[#E4E7EC] rounded-lg p-5 flex flex-col">
               <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
                 <div>
                   <h2 className="text-sm font-semibold text-[#111827]">
@@ -521,63 +522,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-5 bg-white border border-[#E4E7EC] rounded-lg p-5 flex flex-col">
-              <div className="mb-4">
-                <h2 className="text-sm font-semibold text-[#111827]">
-                  Core Engineering Subject Scores
-                </h2>
-                <p className="text-xs text-[#667085] mt-0.5">
-                  Mean mark and pass rate across 5 ACT curriculum subjects
-                </p>
-              </div>
-              <div className="flex-1 min-h-[300px]">
-                <ResponsiveContainer width="100%" height={300}>
-                  <BarChart
-                    data={subjectData}
-                    layout="vertical"
-                    margin={{ top: 4, right: 24, bottom: 8, left: 10 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#EAECF0" horizontal={false} />
-                    <XAxis
-                      type="number"
-                      domain={[0, 100]}
-                      tick={{ fontSize: 11, fill: '#667085' }}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="shortLabel"
-                      width={72}
-                      tick={{ fontSize: 12, fill: '#344054' }}
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (!active || !payload?.length) return null;
-                        const row = payload[0].payload;
-                        return (
-                          <div className="bg-white border border-[#D0D5DD] rounded-md px-3 py-2 shadow-sm text-xs">
-                            <div className="font-semibold text-[#111827]">{row.subject}</div>
-                            <div className="mt-1 space-y-0.5 font-mono tabular-nums text-[#344054]">
-                              <div>Average: {row.average}%</div>
-                              <div>Median: {row.median}%</div>
-                              <div>Pass Rate: {row.passRate}%</div>
-                            </div>
-                          </div>
-                        );
-                      }}
-                    />
-                    <ReferenceLine x={50} stroke="#DC2626" strokeDasharray="4 4" strokeOpacity={0.5} />
-                    <Bar dataKey="average" radius={[0, 4, 4, 0]} barSize={26}>
-                      {subjectData.map((entry, idx) => (
-                        <Cell
-                          key={entry.key}
-                          fill={idx === 0 ? '#0F766E' : idx === 1 ? '#0D9488' : '#2563EB'}
-                          fillOpacity={0.85 - idx * 0.06}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+            <div className="lg:col-span-6 flex flex-col">
+              <CoreSubjectMarksChart
+                filteredStudents={filteredStudents}
+                allStudents={allStudents}
+                contextStudents={trendContextStudents}
+                hasActiveFilter={hasActiveFilter}
+              />
             </div>
           </div>
 

@@ -18,6 +18,7 @@ import {
   SavedQuery,
   StudentRecord,
 } from './types/student';
+import { StudentDecisionResult } from './types/decisions';
 import { INITIAL_STUDENTS } from './data/studentDataset';
 import {
   downloadTextFile,
@@ -36,6 +37,7 @@ const STORAGE_KEYS = {
   students: 'cohortlens_act_students_v3',
   interventions: 'cohortlens_act_interventions_v3',
   queries: 'cohortlens_act_queries_v3',
+  decisions: 'cohortlens_act_decisions_v1',
 };
 
 const NAV_ITEMS: {
@@ -128,6 +130,16 @@ export default function App() {
     return [];
   });
 
+  const [decisions, setDecisions] = useState<Record<string, StudentDecisionResult>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.decisions);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // Ignore storage error
+    }
+    return {};
+  });
+
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [selectedStudent, setSelectedStudent] = useState<StudentRecord | null>(null);
   const [headerNotice, setHeaderNotice] = useState<string | null>(null);
@@ -148,6 +160,14 @@ export default function App() {
       // Ignore quota errors
     }
   }, [customQueries]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.decisions, JSON.stringify(decisions));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [decisions]);
 
   const filteredStudents = useMemo(
     () => filterStudents(students, filters),
@@ -201,6 +221,23 @@ export default function App() {
       ...prev,
       [studentId]: record,
     }));
+  };
+
+  const handleSaveDecision = (result: StudentDecisionResult) => {
+    setDecisions((prev) => ({
+      ...prev,
+      [result.student_id]: result,
+    }));
+  };
+
+  const handleMergeDecisions = (results: StudentDecisionResult[]) => {
+    setDecisions((prev) => {
+      const next = { ...prev };
+      for (const item of results) {
+        next[item.student_id] = item;
+      }
+      return next;
+    });
   };
 
   const handleSaveQuery = (query: SavedQuery) => {
@@ -403,6 +440,8 @@ export default function App() {
             <AtRiskView
               students={students}
               interventions={interventions}
+              decisions={decisions}
+              onMergeDecisions={handleMergeDecisions}
               onSelectStudent={setSelectedStudent}
             />
           )}
@@ -435,8 +474,10 @@ export default function App() {
         student={selectedStudent}
         allStudents={students}
         intervention={selectedStudent ? interventions[selectedStudent.student_id] : undefined}
+        decision={selectedStudent ? decisions[selectedStudent.student_id] : undefined}
         onClose={() => setSelectedStudent(null)}
         onSaveIntervention={handleSaveIntervention}
+        onSaveDecision={handleSaveDecision}
       />
     </div>
   );

@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { X, Check } from 'lucide-react';
+import { AlertCircle, Check, ClipboardCheck, Loader2, X } from 'lucide-react';
 import {
   InterventionRecord,
   InterventionStatus,
@@ -17,14 +17,22 @@ import {
   SUBJECT_KEYS,
   SUBJECT_SHORT_LABELS,
 } from '../types/student';
+import {
+  ACTION_LABELS,
+  ACTION_TO_INTERVENTION_STATUS,
+  RecommendedActionKey,
+  StudentDecisionResult,
+} from '../types/decisions';
 import { mean } from '../utils/analytics';
 
 interface StudentDrawerProps {
   student: StudentRecord | null;
   allStudents: StudentRecord[];
   intervention?: InterventionRecord;
+  decision?: StudentDecisionResult;
   onClose: () => void;
   onSaveIntervention: (studentId: string, record: InterventionRecord) => void;
+  onSaveDecision: (result: StudentDecisionResult) => void;
 }
 
 const INTERVENTION_OPTIONS: InterventionStatus[] = [
@@ -39,18 +47,24 @@ export const StudentDrawer: React.FC<StudentDrawerProps> = ({
   student,
   allStudents,
   intervention,
+  decision,
   onClose,
   onSaveIntervention,
+  onSaveDecision,
 }) => {
   const [status, setStatus] = useState<InterventionStatus>('Not Started');
   const [notes, setNotes] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [evalLoading, setEvalLoading] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (student) {
       setStatus(intervention?.status || 'Not Started');
       setNotes(intervention?.notes || '');
       setSavedNotice(false);
+      setEvalError(null);
+      setEvalLoading(false);
     }
   }, [student, intervention]);
 
@@ -86,6 +100,51 @@ export const StudentDrawer: React.FC<StudentDrawerProps> = ({
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 1800);
   };
+
+  const handleEvaluateStudent = async () => {
+    setEvalLoading(true);
+    setEvalError(null);
+    try {
+      const response = await fetch('/api/decisions/evaluate-student', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          student: {
+            ...student,
+            advisor_notes: notes.trim(),
+          },
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as
+        | (StudentDecisionResult & { error?: string })
+        | null;
+      if (!response.ok) {
+        setEvalError(
+          payload?.error || `Evaluation request failed with status ${response.status}.`
+        );
+        return;
+      }
+      if (!payload || !payload.student_id) {
+        setEvalError('Received an incomplete evaluation response from the server.');
+        return;
+      }
+      onSaveDecision(payload);
+    } catch (err) {
+      setEvalError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach the rubric evaluation endpoint.'
+      );
+    } finally {
+      setEvalLoading(false);
+    }
+  };
+
+  const sortedActionProbs = decision
+    ? Object.entries(decision.recommended_action.probabilities)
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, 4)
+    : [];
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -223,6 +282,284 @@ export const StudentDrawer: React.FC<StudentDrawerProps> = ({
                   <li key={f}>{f}</li>
                 ))}
               </ul>
+            )}
+          </div>
+
+          {/* Rubric Evaluation (Calibrated Checks & Scoring) */}
+          <div className="border-t border-[#EAECF0] pt-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-semibold text-[#111827]">Rubric Evaluation</h3>
+                <p className="text-[11px] text-[#667085] mt-0.5">
+                  Calibrated outreach checks, urgency &amp; readiness rubric scoring
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleEvaluateStudent}
+                disabled={evalLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F766E] bg-[#F0FDFA] border border-[#99F6E4] hover:bg-[#CCFBF1] disabled:opacity-60 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {evalLoading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Evaluating...
+                  </>
+                ) : (
+                  <>
+                    <ClipboardCheck className="w-3.5 h-3.5" />
+                    {decision ? 'Re-evaluate' : 'Run Rubric Check'}
+                  </>
+                )}
+              </button>
+            </div>
+
+            {evalError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2.5 text-xs text-[#991B1B]"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{evalError}</span>
+              </div>
+            )}
+
+            {!decision && !evalError && !evalLoading && (
+              <div className="rounded-md border border-dashed border-[#D0D5DD] bg-[#F9FAFB] px-3.5 py-3 text-xs text-[#667085]">
+                Run a rubric check to compute calibrated outreach risk, absenteeism likelihood,
+                recommended pathway, and 0–4 urgency/readiness scores using the student record and
+                current advisor notes.
+              </div>
+            )}
+
+            {decision && (
+              <div className="space-y-4">
+                {/* Binary Yes/No Probability Checks */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-md border border-[#E4E7EC] bg-[#F9FAFB] p-3">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#475467]">
+                      <span>Immediate Outreach</span>
+                      <span className="font-mono tabular-nums text-[#667085]">
+                        conf {Math.round(decision.needs_immediate_outreach.confidence * 100)}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-baseline justify-between">
+                      <span className="text-lg font-semibold font-mono tabular-nums text-[#111827]">
+                        {(decision.needs_immediate_outreach.probability * 100).toFixed(1)}%
+                      </span>
+                      <span
+                        className={`text-[11px] font-medium ${
+                          decision.needs_immediate_outreach.probability >= 0.5
+                            ? 'text-[#B91C1C]'
+                            : 'text-[#0F766E]'
+                        }`}
+                      >
+                        {decision.needs_immediate_outreach.probability >= 0.5 ? 'Flagged' : 'Low'}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full rounded-full bg-[#E4E7EC] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, decision.needs_immediate_outreach.probability * 100)
+                          )}%`,
+                          backgroundColor:
+                            decision.needs_immediate_outreach.probability >= 0.65
+                              ? '#DC2626'
+                              : decision.needs_immediate_outreach.probability >= 0.4
+                                ? '#D97706'
+                                : '#0F766E',
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-md border border-[#E4E7EC] bg-[#F9FAFB] p-3">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#475467]">
+                      <span>Chronic Absenteeism</span>
+                      <span className="font-mono tabular-nums text-[#667085]">
+                        conf {Math.round(decision.chronic_absenteeism_risk.confidence * 100)}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-baseline justify-between">
+                      <span className="text-lg font-semibold font-mono tabular-nums text-[#111827]">
+                        {(decision.chronic_absenteeism_risk.probability * 100).toFixed(1)}%
+                      </span>
+                      <span
+                        className={`text-[11px] font-medium ${
+                          decision.chronic_absenteeism_risk.probability >= 0.5
+                            ? 'text-[#B45309]'
+                            : 'text-[#0F766E]'
+                        }`}
+                      >
+                        {decision.chronic_absenteeism_risk.probability >= 0.5 ? 'Elevated' : 'Low'}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full rounded-full bg-[#E4E7EC] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, decision.chronic_absenteeism_risk.probability * 100)
+                          )}%`,
+                          backgroundColor:
+                            decision.chronic_absenteeism_risk.probability >= 0.65
+                              ? '#DC2626'
+                              : decision.chronic_absenteeism_risk.probability >= 0.4
+                                ? '#D97706'
+                                : '#0F766E',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Ordered Rubric Scores (0-4) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-md border border-[#E4E7EC] bg-white p-3">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-[#475467]">
+                      <span>Intervention Urgency</span>
+                      <span className="font-mono tabular-nums text-[#667085]">
+                        conf {Math.round(decision.intervention_urgency.confidence * 100)}%
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1.5">
+                      <span className="text-lg font-semibold font-mono tabular-nums text-[#111827]">
+                        {decision.intervention_urgency.score.toFixed(2)}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#667085]">
+                        / {decision.intervention_urgency.maxLevel}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full rounded-full bg-[#E4E7EC] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#DC2626] transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, decision.intervention_urgency.normalized * 100)
+                          )}%`,
+                          backgroundColor:
+                            decision.intervention_urgency.score >= 3
+                              ? '#DC2626'
+                              : decision.intervention_urgency.score >= 1.8
+                                ? '#D97706'
+                                : '#0F766E',
+                        }}
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] leading-snug text-[#667085]">
+                      {decision.intervention_urgency.topLevelLabel}
+                    </p>
+                  </div>
+
+                  <div className="rounded-md border border-[#E4E7EC] bg-white p-3">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-[#475467]">
+                      <span>Academic Readiness</span>
+                      <span className="font-mono tabular-nums text-[#667085]">
+                        conf {Math.round(decision.academic_readiness.confidence * 100)}%
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1.5">
+                      <span className="text-lg font-semibold font-mono tabular-nums text-[#111827]">
+                        {decision.academic_readiness.score.toFixed(2)}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#667085]">
+                        / {decision.academic_readiness.maxLevel}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full rounded-full bg-[#E4E7EC] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#0F766E] transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, decision.academic_readiness.normalized * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] leading-snug text-[#667085]">
+                      {decision.academic_readiness.topLevelLabel}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Recommended Action Pathway */}
+                <div className="rounded-md border border-[#E4E7EC] bg-white p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-medium text-[#667085]">
+                        Recommended Pathway
+                      </div>
+                      <div className="text-sm font-semibold text-[#111827] mt-0.5">
+                        {ACTION_LABELS[decision.recommended_action.choice] ||
+                          decision.recommended_action.choice}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStatus(
+                          ACTION_TO_INTERVENTION_STATUS[decision.recommended_action.choice] ||
+                            'Advisor Review'
+                        )
+                      }
+                      className="px-2.5 py-1 text-[11px] font-medium text-[#344054] bg-[#F9FAFB] border border-[#D0D5DD] hover:bg-[#F2F4F7] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Apply Recommended Status
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1">
+                    {sortedActionProbs.map(([key, prob]) => (
+                      <div key={key} className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span
+                            className={
+                              key === decision.recommended_action.choice
+                                ? 'font-medium text-[#111827]'
+                                : 'text-[#667085]'
+                            }
+                          >
+                            {ACTION_LABELS[key as RecommendedActionKey] || key}
+                          </span>
+                          <span className="font-mono tabular-nums text-[#475467]">
+                            {(prob * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="h-1 w-full rounded-full bg-[#F2F4F7] overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, prob * 100))}%`,
+                              backgroundColor:
+                                key === decision.recommended_action.choice
+                                  ? '#0F766E'
+                                  : '#94A3B8',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-1 flex items-center justify-between text-[10px] text-[#667085] font-mono tabular-nums">
+                    <span>
+                      Choice confidence:{' '}
+                      {Math.round(decision.recommended_action.confidence * 100)}%
+                    </span>
+                    <span>
+                      {new Date(decision.evaluated_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
